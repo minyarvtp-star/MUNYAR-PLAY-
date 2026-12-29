@@ -1,0 +1,35 @@
+const express=require("express");
+const http=require("http");
+const crypto=require("crypto");
+const path=require("path");
+const {Server}=require("socket.io");
+const app=express(),server=http.createServer(app),io=new Server(server);
+const rooms=new Map(),PORT=process.env.PORT||10000;
+app.use(express.static(path.join(__dirname,"public")));
+app.get("/api/health",(_q,s)=>s.json({ok:true,service:"FAMILY",rooms:rooms.size}));
+const relations=["الأب","الأم","الابن","الابن الأوسط","الابنة","الأخ","الأخت","الجد","الجدة","العم","العمة","الخال","الخالة","ابن العم","بنت العم"];
+const names=["سليم","ليلى","رامي","نور","آدم","جنى","كريم","يارا","مازن","تالا"];
+const secrets=["رأيت ضوءاً في مكتب الأب بعد منتصف الليل.","وصلتك رسالة مجهولة تطلب منك عدم الوثوق بأحد.","تعرف أن مفتاح الخزانة كان مع أحد أفراد العائلة.","سمعت نقاشاً حاداً قبل اختفاء الوثيقة.","وجدت ورقة ممزقة تحمل توقيعاً تعرفه."];
+const stories=[
+{title:"الوثيقة المفقودة",intro:"في ليلة ممطرة، اجتمعت العائلة بعد اختفاء وثيقة مهمة من مكتب الأب. الجميع يقول إنه لم يدخل المكتب، لكن شخصاً واحداً يخفي الحقيقة.",clue:"على حافة المكتب أثر حبر أزرق، والنافذة مغلقة من الداخل.",objective:"اكتشف من أخذ الوثيقة ولماذا."},
+{title:"سر الغرفة المغلقة",intro:"استيقظت العائلة لتجد الغرفة القديمة مفتوحة، رغم أن مفتاحها كان محفوظاً. في الداخل صورة ممزقة ورسالة لم يكن يفترض أن يراها أحد.",clue:"الرسالة تحمل تاريخاً يسبق اجتماع العائلة بيومين.",objective:"اعرف من فتح الغرفة وما الذي كان يبحث عنه."},
+{title:"العشاء الأخير",intro:"خلال عشاء العائلة انطفأت الأنوار واختفى خاتم الجدة. كل فرد يروي ما كان يفعله، لكن الروايات لا تتطابق.",clue:"هناك كرسي تحرك من مكانه، وعلى الأرض زر فضي.",objective:"اربط الأدلة واكشف صاحب الرواية الكاذبة."}];
+const pick=a=>a[Math.floor(Math.random()*a.length)],clean=s=>String(s||"").trim().replace(/[<>]/g,"").slice(0,22);
+const code=()=>crypto.randomBytes(3).toString("hex").toUpperCase();
+function log(r,text,kind="story"){r.log.push({id:crypto.randomUUID(),text,kind,at:Date.now()});if(r.log.length>120)r.log.shift();}
+function relation(r){const used=[...r.players.values()].filter(p=>!p.isNPC).map(p=>p.relation);const pool=used.length===0?["الأب","الأم"]:used.length===1?["الأم","الابن","الابنة"]:relations.slice(2);return pick(pool.filter(x=>!used.includes(x)))||pick(relations);}
+function npc(r){const used=[...r.players.values()].map(p=>p.name);r.players.set("npc-"+crypto.randomUUID(),{id:"npc-"+crypto.randomUUID(),name:names.find(n=>!used.includes(n))||"قريب جديد",relation:relation(r),isNPC:true,online:true,ready:true,secret:pick(secrets),secretRole:"وفيّ"});}
+function view(r){return{code:r.code,name:r.name,ownerId:r.ownerId,started:r.started,phase:r.phase,scenario:r.scenario,players:[...r.players.values()].map(({id,name,relation,isNPC,online,ready})=>({id,name,relation,isNPC,online,ready})),log:r.log.slice(-60),votes:r.votes};}
+function update(r){io.to(r.code).emit("room:update",view(r));}
+function priv(r,p){return{secret:p.secret,secretRole:p.secretRole||"بانتظار بدء القصة",isOwner:p.id===r.ownerId};}
+function start(r){if(r.started)return;while(r.players.size<5)npc(r);r.started=true;r.phase="investigation";r.scenario=pick(stories);const all=[...r.players.values()],bad=pick(all);all.forEach(p=>{p.secret=pick(secrets);p.secretRole=p.id===bad.id?"المخادع":Math.random()<.24?"حامل سر":"وفيّ";});log(r,"بدأت القصة: "+r.scenario.title,"system");log(r,r.scenario.intro);log(r,"الحَكَم: أمامكم وقت للتحقيق. تحدثوا وشاركوا الأدلة ولا تثقوا بكل رواية.","judge");}
+io.on("connection",s=>{
+s.on("room:create",({name,roomName},cb=()=>{})=>{name=clean(name);if(!name)return cb({ok:false,error:"اكتب اسمك أولاً."});let c=code();while(rooms.has(c))c=code();const p={id:s.id,name,relation:"الأب",isNPC:false,online:true,ready:true,secret:pick(secrets)};const r={code:c,name:clean(roomName)||"عائلة "+name,ownerId:s.id,players:new Map([[s.id,p]]),started:false,phase:"lobby",scenario:null,log:[],votes:{}};rooms.set(c,r);s.join(c);s.data.room=c;log(r,name+" أنشأ العائلة وفتح باب المنزل.","system");cb({ok:true,room:view(r),private:priv(r,p)});update(r);});
+s.on("room:join",({name,code:c},cb=()=>{})=>{name=clean(name);c=String(c||"").trim().toUpperCase();const r=rooms.get(c);if(!name)return cb({ok:false,error:"اكتب اسمك أولاً."});if(!r)return cb({ok:false,error:"لم نعثر على الغرفة. تحقق من الرمز."});if(r.started)return cb({ok:false,error:"بدأت القصة بالفعل."});if([...r.players.values()].some(p=>p.name.toLowerCase()===name.toLowerCase()))return cb({ok:false,error:"الاسم مستخدم في الغرفة."});const p={id:s.id,name,relation:relation(r),isNPC:false,online:true,ready:true,secret:pick(secrets)};r.players.set(s.id,p);s.join(c);s.data.room=c;log(r,name+" انضم إلى العائلة.","system");cb({ok:true,room:view(r),private:priv(r,p)});update(r);});
+s.on("game:start",cb=>{const r=rooms.get(s.data.room);if(!r)return cb?.({ok:false,error:"الغرفة غير موجودة."});if(r.ownerId!==s.id)return cb?.({ok:false,error:"صاحب الغرفة فقط يستطيع بدء القصة."});start(r);for(const [id,p]of r.players)if(!p.isNPC)io.to(id).emit("player:private",priv(r,p));update(r);cb?.({ok:true});});
+s.on("chat:send",({text},cb=()=>{})=>{const r=rooms.get(s.data.room),p=r?.players.get(s.id);text=String(text||"").trim().slice(0,500);if(!r||!p||!text)return cb({ok:false,error:"تعذر إرسال الرسالة."});log(r,p.name+": "+text,"chat");update(r);cb({ok:true});});
+s.on("game:action",({action},cb=()=>{})=>{const r=rooms.get(s.data.room),p=r?.players.get(s.id);action=String(action||"").slice(0,200);if(!r||!p||!r.started||!action)return cb({ok:false,error:"لا يمكن تنفيذ الإجراء الآن."});log(r,p.name+" أعلن: "+action,"action");if(r.log.filter(x=>x.kind==="action").length%3===0)log(r,"الحَكَم: "+pick(["لاحظوا اختلافاً في التفاصيل بين روايتين.","هناك دليل جديد يحتاج إلى تفسير.","أحد أفراد العائلة لم يذكر أين كان وقت الحادثة."]),"judge");update(r);cb({ok:true});});
+s.on("game:vote",({targetId},cb=()=>{})=>{const r=rooms.get(s.data.room),p=r?.players.get(s.id),t=r?.players.get(targetId);if(!r||!p||!r.started||!t||t.id===s.id||t.isNPC)return cb({ok:false,error:"اختيار غير صالح."});r.votes[s.id]=targetId;log(r,p.name+" وجّه اتهاماً إلى "+t.name+".","vote");const humans=[...r.players.values()].filter(x=>!x.isNPC).length;if(Object.keys(r.votes).length>=humans){const counts={};Object.values(r.votes).forEach(id=>counts[id]=(counts[id]||0)+1);const win=Object.entries(counts).sort((a,b)=>b[1]-a[1])[0];if(win)log(r,"نتيجة التصويت: حصل "+r.players.get(win[0]).name+" على أعلى عدد من الاتهامات. راجعوا الأدلة قبل الحكم النهائي.","judge");r.votes={};}update(r);cb({ok:true});});
+s.on("disconnect",()=>{const r=rooms.get(s.data.room);if(!r)return;const p=r.players.get(s.id);if(p){p.online=false;log(r,p.name+" غادر الاتصال مؤقتاً.","system");}if(r.ownerId===s.id){const next=[...r.players.values()].find(x=>!x.isNPC&&x.online);if(next)r.ownerId=next.id;}update(r);setTimeout(()=>{const q=rooms.get(r.code);if(q&&q.players.get(s.id)?.online===false){q.players.delete(s.id);if(!q.players.size)rooms.delete(q.code);else update(q);}},120000);});
+});
+server.listen(PORT,()=>console.log("FAMILY listening on "+PORT));
