@@ -100,7 +100,7 @@ function privateFor(room, player) {
 }
 function createRoom(name, roomName, ownerId) {
   let roomCode; do { roomCode=makeCode(); } while (rooms.has(roomCode));
-  const player={id:ownerId,name,relation:"الأب",isNPC:false,online:true,ready:true,secret:pick(secrets),secretRole:"",lastActionAt:0};
+  const player={id:ownerId,name,relation:pick(relationPool),isNPC:false,online:true,ready:true,secret:pick(secrets),secretRole:"",lastActionAt:0};
   const room={code:roomCode,name:cleanName(roomName)||"عائلة "+name,ownerId,players:new Map([[ownerId,player]]),started:false,phase:"lobby",round:0,scenario:null,log:[],votes:{},result:null,lastActivity:Date.now()};
   rooms.set(roomCode,room); addLog(room,name+" أنشأ العائلة وفتح باب المنزل.","system"); return room;
 }
@@ -167,6 +167,12 @@ function leaveCurrentRoom(socket) {
     if (next) { oldRoom.ownerId=next.id; io.to(next.id).emit("player:private",privateFor(oldRoom,next)); }
   }
   emitRoom(oldRoom);
+  setTimeout(() => {
+    const current=rooms.get(oldCode);
+    if (!current || current.players.get(socket.id)?.online!==false) return;
+    current.players.delete(socket.id);
+    if (!current.players.size) rooms.delete(oldCode); else emitRoom(current);
+  },120000);
   delete socket.data.room;
 }
 
