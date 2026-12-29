@@ -2,6 +2,8 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { spawn } = require("node:child_process");
 const net = require("node:net");
+const fs = require("node:fs");
+const vm = require("node:vm");
 
 async function freePort() {
   return await new Promise((resolve, reject) => {
@@ -34,4 +36,11 @@ test("health endpoint and web shell are served", async t => {
   const page = await fetch("http://127.0.0.1:"+port+"/");
   assert.equal(page.status,200);
   assert.match(await page.text(),/FAMILY/);
+});
+
+test("browser game script parses without syntax errors", () => {
+  const html = fs.readFileSync("public/index.html", "utf8");
+  const inline = html.match(/<script>([\\s\\S]*?)<\\/script>/);
+  assert.ok(inline, "inline game script is present");
+  assert.doesNotThrow(() => new vm.Script(inline[1], { filename:"family-inline.js" }));
 });
