@@ -154,12 +154,28 @@ function requirePlayer(socket) {
   const room=rooms.get(socket.data.room);
   return room ? {room,player:room.players.get(socket.id)} : {};
 }
+function leaveCurrentRoom(socket) {
+  const oldCode=socket.data.room;
+  if (!oldCode) return;
+  const oldRoom=rooms.get(oldCode);
+  socket.leave(oldCode);
+  if (!oldRoom) { delete socket.data.room; return; }
+  const oldPlayer=oldRoom.players.get(socket.id);
+  if (oldPlayer) oldPlayer.online=false;
+  if (oldRoom.ownerId===socket.id) {
+    const next=[...oldRoom.players.values()].find(p=>!p.isNPC && p.online && p.id!==socket.id);
+    if (next) { oldRoom.ownerId=next.id; io.to(next.id).emit("player:private",privateFor(oldRoom,next)); }
+  }
+  emitRoom(oldRoom);
+  delete socket.data.room;
+}
 
 io.on("connection", socket => {
   socket.on("room:create", (payload={}, cb=()=>{}) => {
     if (!rateAllowed(socket,"create")) return cb({ok:false,error:"انتظر لحظة ثم حاول مجدداً."});
     const name=cleanName(payload.name);
     if (!name) return cb({ok:false,error:"اكتب اسمك أولاً."});
+    leaveCurrentRoom(socket);
     const room=createRoom(name,payload.roomName,socket.id);
     socket.join(room.code); socket.data.room=room.code;
     cb({ok:true,room:publicRoom(room),private:privateFor(room,room.players.get(socket.id))}); emitRoom(room);
@@ -172,6 +188,7 @@ io.on("connection", socket => {
     if (!/^[A-F0-9]{6}$/.test(code) || !room) return cb({ok:false,error:"رمز الغرفة غير صحيح أو انتهت صلاحيتها."});
     if (room.started) return cb({ok:false,error:"بدأت القصة بالفعل. انتظر الجولة التالية."});
     if ([...room.players.values()].some(p=>!p.isNPC && p.name.toLocaleLowerCase()===name.toLocaleLowerCase())) return cb({ok:false,error:"هذا الاسم مستخدم في الغرفة."});
+    leaveCurrentRoom(socket);
     const player={id:socket.id,name,relation:chooseRelation(room),isNPC:false,online:true,ready:true,secret:pick(secrets),secretRole:"",lastActionAt:0};
     room.players.set(socket.id,player); socket.join(code); socket.data.room=code;
     addLog(room,name+" انضم إلى العائلة.","system");
@@ -180,6 +197,7 @@ io.on("connection", socket => {
   socket.on("game:start", cb => {
     const {room}=requirePlayer(socket);
     if (!room) return cb?.({ok:false,error:"الغرفة غير موجودة."});
+    if (!rateAllowed(socket,"start")) return cb?.({ok:false,error:"انتظر لحظة ثم حاول مجدداً."});
     if (room.ownerId!==socket.id) return cb?.({ok:false,error:"صاحب الغرفة فقط يستطيع بدء القصة."});
     if (!startGame(room)) return cb?.({ok:false,error:"القصة بدأت بالفعل."});
     sendPrivate(room); emitRoom(room); cb?.({ok:true});
@@ -234,7 +252,7 @@ io.on("connection", socket => {
     if (player) { player.online=false; addLog(room,player.name+" فقد الاتصال مؤقتاً.","system"); }
     if (room.ownerId===socket.id) {
       const next=[...room.players.values()].find(p=>!p.isNPC && p.online);
-      if (next) room.ownerId=next.id;
+      if (next) { room.ownerId=next.id; io.to(next.id).emit("player:private",privateFor(room,next)); }
     }
     emitRoom(room);
     setTimeout(() => {
