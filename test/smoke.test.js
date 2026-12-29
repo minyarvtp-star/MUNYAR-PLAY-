@@ -40,7 +40,7 @@ test("health endpoint and web shell are served", async t => {
 
 test("browser game script parses without syntax errors", () => {
   const html = fs.readFileSync("public/index.html", "utf8");
-  const inline = html.match(/<script>([\s\\S]*?)<\/script>/);
+  const inline = html.match(/<script>([\s\S]*?)<\/script>/);
   assert.ok(inline, "inline game script is present");
   assert.doesNotThrow(() => new vm.Script(inline[1], { filename:"family-inline.js" }));
 });
