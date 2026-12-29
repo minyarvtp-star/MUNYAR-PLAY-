@@ -1,9 +1,25 @@
 {
   "name": "FAMILY – عائلة",
   "short_name": "FAMILY",
+  "description": "لعبة اجتماعية عربية أونلاين: كوّن عائلتك، اكتشف الأسرار، واكشف المخادع.",
+  "lang": "ar",
+  "dir": "rtl",
   "start_url": "/",
+  "scope": "/",
   "display": "standalone",
+  "orientation": "portrait",
   "background_color": "#090f1e",
   "theme_color": "#0a1020",
-  "description": "لعبة العائلة والأسرار والخداع"
+  "categories": [
+    "games",
+    "social"
+  ],
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
 }
